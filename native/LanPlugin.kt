@@ -7,6 +7,7 @@ import android.net.wifi.WifiManager
 import com.getcapacitor.*
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.net.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -15,10 +16,13 @@ class LanPlugin : Plugin() {
     private var socket: DatagramSocket? = null
     private var lock: WifiManager.MulticastLock? = null
     private val io = Executors.newSingleThreadExecutor()
+    // Replies must go back to the port each peer actually sends from; the joiner's is random.
+    private val ports = ConcurrentHashMap<String, Int>()
 
     @PluginMethod
     fun open(call: PluginCall) {
         socket?.close()
+        ports.clear()
         try {
             val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             if (lock == null) lock = wifi.createMulticastLock("esoccer").apply { acquire() }
@@ -41,6 +45,7 @@ class LanPlugin : Plugin() {
                     try {
                         val p = DatagramPacket(buf, buf.size)
                         s.receive(p)
+                        ports[p.address.hostAddress!!] = p.port
                         notifyListeners("msg", JSObject()
                             .put("data", String(p.data, 0, p.length))
                             .put("ip", p.address.hostAddress))
@@ -73,7 +78,7 @@ class LanPlugin : Plugin() {
     fun send(call: PluginCall) {
         val bytes = call.getString("data", "")!!.toByteArray()
         val ip = call.getString("ip", "")!!
-        val port = call.getInt("port", 47777)!!
+        val port = ports[ip] ?: call.getInt("port", 47777)!!
         io.execute {
             val targets = if (ip.isEmpty()) everyone() else listOf(InetAddress.getByName(ip))
             for (t in targets) try { socket?.send(DatagramPacket(bytes, bytes.size, t, port)) } catch (_: Exception) {}
